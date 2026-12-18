@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/recibo_view.php';
 $u = require_login();
 csrf_check();
 
@@ -25,6 +26,15 @@ $totalCom = $totalVal * $rate;
 $st = db()->prepare('SELECT * FROM movements WHERE client_id = ? ORDER BY id DESC');
 $st->execute([$c['id']]);
 $movements = $st->fetchAll();
+
+/* erratas por recibo: a mais recente traz os totais corrigidos */
+ensure_errata_table();
+$errataByMov = [];
+$ste = db()->prepare('SELECT e.movement_id, e.num, e.data FROM errata e JOIN movements m ON m.id = e.movement_id WHERE m.client_id = ? ORDER BY e.num');
+$ste->execute([$c['id']]);
+foreach ($ste->fetchAll() as $e) {
+    $errataByMov[(int)$e['movement_id']] = ['n' => (int)$e['num'], 'data' => json_decode($e['data'], true) ?: []];
+}
 
 /* corpo do email (ficha) */
 $stockTxt = implode("\n", array_map(fn($p) => $p['qty'] . '× ' . $p['name'] . ' (' . fmt($p['price']) . '/un.) = ' . fmt($p['qty'] * $p['price']), $products));
@@ -93,11 +103,16 @@ require __DIR__ . '/includes/layout_header.php';
     $desc = $m['type'] === 'acerto'
         ? 'Acerto · recebido ' . fmt($m['net_value'])
         : ($m['type'] === 'ajuste' ? 'Reavaliação de preços' : 'Entrega inicial');
+    $err = $errataByMov[(int)$m['id']] ?? null;
+    if ($err && $m['type'] === 'acerto' && isset($err['data']['totals']['net_value'])) {
+        $desc = 'Acerto · recebido ' . fmt($err['data']['totals']['net_value']);
+    }
   ?>
     <div class="hist-item">
       <div class="hist-ico"><?= $ico ?></div>
       <div style="flex:1">
         <?php if ($m['signature']): ?><span class="badge-valid">✓ Validado</span> <?php endif; ?>
+        <?php if ($err): ?><span class="badge-errata">✏️ Errata<?= $err['n'] > 1 ? ' ×' . $err['n'] : '' ?></span> <?php endif; ?>
         <span class="hist-desc"><?= esc($desc) ?> · Nº <?= esc($m['rec_id']) ?></span>
         <?php if ($m['signature']): ?><br><img class="hist-sig" src="<?= esc($m['signature']) ?>" alt="assinatura"><?php endif; ?>
         <br><a class="hist-recibo-btn" href="recibo.php?id=<?= (int)$m['id'] ?>">🧾 Ver recibo</a>

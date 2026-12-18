@@ -24,6 +24,7 @@ $stockItems = array_values(array_filter($items, fn($i) => $i['kind'] === 'stock'
 $entregues = array_values(array_filter($items, fn($i) => $i['kind'] === 'entregue'));
 $antes     = array_values(array_filter($items, fn($i) => $i['kind'] === 'antes'));
 $depois    = array_values(array_filter($items, fn($i) => $i['kind'] === 'depois'));
+$errata    = errata_list((int)$m['id']);
 
 $rate = (float)$m['comm_rate'];
 $isAcerto = $m['type'] === 'acerto';
@@ -84,7 +85,8 @@ if ($isAcerto) {
 $body = $titulo . "\nNº " . $m['rec_id'] . ' · ' . fmt_date($m['mov_date']) . "\n\n" .
     "Fornecedor: " . ($u['name'] ?: '—') . ' (NIF ' . ($u['nif'] ?: '—') . ")\n" .
     "Cliente: " . $m['c_name'] . ' (NIF ' . ($m['c_nif'] ?: '—') . ")\n\n" .
-    implode("\n", $linhas);
+    implode("\n", $linhas) .
+    errata_text($m, $errata);
 $mailto = 'mailto:' . rawurlencode($m['c_email'] ?? '') .
     '?subject=' . rawurlencode($titulo . ' — ' . $m['c_name'] . ' — Nº ' . $m['rec_id']) .
     '&body=' . rawurlencode($body) .
@@ -113,11 +115,12 @@ $waText    = 'Olá ' . $m['c_name'] . "! 👋\n"
   <header class="topbar recibo-header">
     <a class="topbar-back" href="cliente.php?id=<?= (int)$m['c_id'] ?>">‹ Fechar</a>
     <div class="topbar-title">Recibo de <?= esc($tipoLabel) ?></div>
+    <a class="hist-recibo-btn" style="margin:0" href="errata.php?id=<?= (int)$m['id'] ?>">✏️ Errata</a>
   </header>
   <main class="recibo-scroll">
-    <?= via($m, $u, $vendidos, $devolvidos, $repostos, $stockItems, $entregues, $rate, $titulo, 'Via do Cliente', 'via--cliente', $antes, $depois) ?>
+    <?= via($m, $u, $vendidos, $devolvidos, $repostos, $stockItems, $entregues, $rate, $titulo, 'Via do Cliente', 'via--cliente', $antes, $depois, $errata) ?>
     <div class="via-cut">··············· cortar ·······················</div>
-    <?= via($m, $u, $vendidos, $devolvidos, $repostos, $stockItems, $entregues, $rate, $titulo, 'Via do Fornecedor', 'via--fornecedor', $antes, $depois) ?>
+    <?= via($m, $u, $vendidos, $devolvidos, $repostos, $stockItems, $entregues, $rate, $titulo, 'Via do Fornecedor', 'via--fornecedor', $antes, $depois, $errata) ?>
   </main>
   <footer class="recibo-actions">
     <button class="btn btn-secondary" id="print-btn" onclick="imprimirRecibo()">🖨️ Imprimir / PDF</button>
