@@ -48,25 +48,11 @@ function recibo_user(int $userId): ?array {
     return $u ?: null;
 }
 
-/* Uma via do recibo (HTML). */
-function via(array $m, array $u, array $vendidos, array $devolvidos, array $repostos, array $stockItems, array $entregues, float $rate, string $titulo, string $copyLabel, string $cls, array $antes = [], array $depois = [], array $errata = []): string {
+/* Corpo do recibo (tabelas e contas) — usado pelo recibo e pelo "recibo corrigido" da errata */
+function recibo_corpo(array $m, float $rate, array $vendidos, array $devolvidos, array $repostos, array $stockItems, array $entregues, array $antes = [], array $depois = []): string {
     $isAcerto = $m['type'] === 'acerto';
     $isAjuste = $m['type'] === 'ajuste';
-    $h = '<div class="via ' . esc($cls) . '">';
-    if ($u['logo']) $h .= '<img class="via-logo" src="' . esc($u['logo']) . '" alt="logo">';
-    $h .= '<span class="via-tag">' . esc($copyLabel) . '</span>';
-    $h .= '<h1>' . esc($titulo) . '</h1>';
-    $h .= '<div class="via-sub">Comissão de ' . comm_pct($rate) . '% sobre vendas</div>';
-    $h .= '<div class="via-meta"><span>Nº ' . esc($m['rec_id']) . '</span><span>Data: ' . fmt_date($m['mov_date']) . '</span></div>';
-    if ($errata) {
-        $n = count($errata);
-        $h .= '<div class="via-errata-banner">⚠️ Este recibo foi corrigido por ' . ($n === 1 ? 'uma errata' : $n . ' erratas') .
-            ' — ver no fim do documento. Prevalece o que está na errata.</div>';
-    }
-    $h .= '<div class="via-parties">' .
-        '<div class="via-party"><h2>Fornecedor</h2><p><strong>' . esc($u['name'] ?: '—') . '</strong></p><p>NIF: ' . esc($u['nif'] ?: '—') . '</p><p>Tel: ' . esc($u['phone'] ?: '—') . '</p></div>' .
-        '<div class="via-party"><h2>Cliente</h2><p><strong>' . esc($m['c_name']) . '</strong></p><p>NIF: ' . esc($m['c_nif'] ?: '—') . '</p><p>Tel: ' . esc($m['c_phone'] ?: '—') . '</p></div></div>';
-
+    $h = '';
     $table = function (array $rows, array $cols) {
         $t = '<table><tr><th>Produto</th><th class="num">Qtd</th><th class="num">Preço</th><th class="num">Total</th></tr>';
         foreach ($rows as $r) {
@@ -139,6 +125,30 @@ function via(array $m, array $u, array $vendidos, array $devolvidos, array $repo
             '<div class="via-trow"><span>Comissão potencial (' . comm_pct($rate) . '%)</span><span>' . fmt($val * $rate) . '</span></div>' .
             '<div class="via-trow big"><span>A receber se tudo vender</span><span>' . fmt($val - $val * $rate) . '</span></div></div>';
     }
+
+    return $h;
+}
+
+/* Uma via do recibo (HTML). */
+function via(array $m, array $u, array $vendidos, array $devolvidos, array $repostos, array $stockItems, array $entregues, float $rate, string $titulo, string $copyLabel, string $cls, array $antes = [], array $depois = [], array $errata = []): string {
+    $isAcerto = $m['type'] === 'acerto';
+    $isAjuste = $m['type'] === 'ajuste';
+    $h = '<div class="via ' . esc($cls) . '">';
+    if ($u['logo']) $h .= '<img class="via-logo" src="' . esc($u['logo']) . '" alt="logo">';
+    $h .= '<span class="via-tag">' . esc($copyLabel) . '</span>';
+    $h .= '<h1>' . esc($titulo) . '</h1>';
+    $h .= '<div class="via-sub">Comissão de ' . comm_pct($rate) . '% sobre vendas</div>';
+    $h .= '<div class="via-meta"><span>Nº ' . esc($m['rec_id']) . '</span><span>Data: ' . fmt_date($m['mov_date']) . '</span></div>';
+    if ($errata) {
+        $n = count($errata);
+        $h .= '<div class="via-errata-banner">⚠️ Este recibo foi corrigido por ' . ($n === 1 ? 'uma errata' : $n . ' erratas') .
+            ' — ver no fim do documento. Prevalece o que está na errata.</div>';
+    }
+    $h .= '<div class="via-parties">' .
+        '<div class="via-party"><h2>Fornecedor</h2><p><strong>' . esc($u['name'] ?: '—') . '</strong></p><p>NIF: ' . esc($u['nif'] ?: '—') . '</p><p>Tel: ' . esc($u['phone'] ?: '—') . '</p></div>' .
+        '<div class="via-party"><h2>Cliente</h2><p><strong>' . esc($m['c_name']) . '</strong></p><p>NIF: ' . esc($m['c_nif'] ?: '—') . '</p><p>Tel: ' . esc($m['c_phone'] ?: '—') . '</p></div></div>';
+
+    $h .= recibo_corpo($m, $rate, $vendidos, $devolvidos, $repostos, $stockItems, $entregues, $antes, $depois);
 
     if ($m['signature']) {
         $h .= '<div class="via-sig"><img src="' . esc($m['signature']) . '" alt="assinatura">' .
@@ -352,38 +362,33 @@ function errata_html(array $m, array $errata): string {
             $rows .= '<tr><td>outro</td><td>' . nl2br(esc($n['onde'])) . '</td><td><strong>' . nl2br(esc($n['deve'])) . '</strong></td></tr>';
         }
         if ($rows) {
-            $h .= '<table><tr><th>Linha</th><th>Onde se lê</th><th>Deve ler-se</th></tr>' . $rows . '</table>';
+            $h .= '<div class="via-sectitle">O que foi corrigido</div>' .
+                '<table><tr><th>Linha</th><th>Onde se lê</th><th>Deve ler-se</th></tr>' . $rows . '</table>';
         }
 
-        if ($m['type'] === 'acerto' && !empty($d['totals']) && !empty($d['totals_changed'])) {
-            $t = $d['totals'];
-            $h .= '<div class="via-totals">' .
-                '<div class="via-trow"><span>Total vendido (corrigido)</span><span>' . fmt($t['total_sold']) . '</span></div>' .
-                '<div class="via-trow"><span>Comissão (' . comm_pct($rate) . '%)</span><span>− ' . fmt($t['commission_value']) . '</span></div>' .
-                '<div class="via-trow big"><span>Recebido pelo fornecedor (corrigido)</span><span>' . fmt($t['net_value']) . '</span></div>';
-            if (!empty($d['totals_before'])) {
-                $diff = (float)$d['totals_before']['net_value'] - (float)$t['net_value'];
-                if (abs($diff) >= 0.005) {
-                    $h .= '<div class="via-trow"><span>Antes estava</span><span>' . fmt($d['totals_before']['net_value']) . '</span></div>' .
-                        '<div class="via-trow big"><span>' . ($diff > 0
-                            ? 'O fornecedor recebeu a mais — a devolver ao cliente'
-                            : 'O fornecedor recebeu a menos — o cliente ainda paga') .
-                        '</span><span>' . fmt(abs($diff)) . '</span></div>';
-                }
-            }
-            $h .= '</div>';
+        /* recibo corrigido completo, tal como num acerto/entrega normal */
+        $items = $d['items'] ?? [];
+        $g = fn($k) => array_values(array_filter($items, fn($i) => $i['kind'] === $k));
+        $mm = $m;
+        if ($m['type'] === 'acerto') {
+            $t = $d['totals'] ?? errata_totals($items, $rate);
+            $mm['total_sold'] = $t['total_sold'];
+            $mm['commission_value'] = $t['commission_value'];
+            $mm['net_value'] = $t['net_value'];
         }
-        if (!empty($d['stock_changed'])) {
-            $stock = array_values(array_filter($d['items'] ?? [], fn($i) => $i['kind'] === 'stock'));
-            if ($stock) {
-                $val = 0;
-                $t = '<table><tr><th>Produto</th><th class="num">Qtd</th><th class="num">Preço</th><th class="num">Total</th></tr>';
-                foreach ($stock as $s) {
-                    $val += $s['qty'] * $s['price'];
-                    $t .= '<tr><td>' . esc($s['name']) . '</td><td class="num">' . (int)$s['qty'] . '</td><td class="num">' . fmt($s['price']) . '</td><td class="num">' . fmt($s['qty'] * $s['price']) . '</td></tr>';
-                }
-                $h .= '<div class="via-sectitle">Stock em consignação (corrigido)</div>' . $t . '</table>' .
-                    '<div class="via-totals"><div class="via-trow big"><span>Valor em loja</span><span>' . fmt($val) . '</span></div></div>';
+        $h .= '<div class="via-errata-title">Recibo corrigido · comissão de ' . comm_pct($rate) . '% sobre vendas</div>';
+        $h .= recibo_corpo($mm, $rate, $g('vendido'), $g('devolvido'), $g('reposto'), $g('stock'), $g('entregue'), $g('antes'), $g('depois'));
+
+        if ($m['type'] === 'acerto' && !empty($d['totals_before'])) {
+            $diff = (float)$d['totals_before']['net_value'] - (float)$mm['net_value'];
+            if (abs($diff) >= 0.005) {
+                $h .= '<div class="via-totals via-errata-diff">' .
+                    '<div class="via-trow"><span>Recebido pelo fornecedor no recibo anterior</span><span>' . fmt($d['totals_before']['net_value']) . '</span></div>' .
+                    '<div class="via-trow"><span>Recebido pelo fornecedor (corrigido)</span><span>' . fmt($mm['net_value']) . '</span></div>' .
+                    '<div class="via-trow big"><span>' . ($diff > 0
+                        ? 'O fornecedor recebeu a mais — a devolver ao cliente'
+                        : 'O fornecedor recebeu a menos — o cliente ainda paga') .
+                    '</span><span>' . fmt(abs($diff)) . '</span></div></div>';
             }
         }
 
@@ -402,8 +407,10 @@ function errata_html(array $m, array $errata): string {
 /* Texto simples das erratas (para o corpo do email) */
 function errata_text(array $m, array $errata): string {
     $out = [];
+    $r = (float)$m['comm_rate'];   // % em vigor, errata a errata
     foreach ($errata as $e) {
         $d = $e['data'];
+        if (isset($d['comm_rate'])) $r = (float)$d['comm_rate'];
         $out[] = '';
         $out[] = 'ERRATA Nº ' . (int)$e['num'] . ' (' . fmt_date($e['err_date']) . ')';
         $out[] = 'Motivo: ' . $e['reason'];
@@ -418,14 +425,35 @@ function errata_text(array $m, array $errata): string {
             $out[] = '  Onde se lê: ' . $n['onde'];
             $out[] = '  Deve ler-se: ' . $n['deve'];
         }
-        if ($m['type'] === 'acerto' && !empty($d['totals_changed'])) {
-            $out[] = '  Recebido (corrigido): ' . fmt($d['totals']['net_value']);
+        /* recibo corrigido completo */
+        $items = $d['items'] ?? [];
+        $g = fn($k) => array_values(array_filter($items, fn($i) => $i['kind'] === $k));
+        $lst = function (string $titulo, array $rows) use (&$out) {
+            if (!$rows) return;
+            $out[] = '  ' . $titulo;
+            foreach ($rows as $i) $out[] = '    ' . (int)$i['qty'] . '× ' . $i['name'] . ' a ' . fmt($i['price']) . ' = ' . fmt($i['qty'] * $i['price']);
+        };
+        $out[] = '  RECIBO CORRIGIDO';
+        if ($m['type'] === 'acerto') {
+            $t = $d['totals'] ?? errata_totals($items, $r);
+            $lst('Vendido nesta visita:', $g('vendido'));
+            $out[] = '  Total vendido: ' . fmt($t['total_sold']);
+            $out[] = '  Comissão (' . comm_pct($r) . '%): ' . fmt($t['commission_value']);
+            $out[] = '  Recebido pelo fornecedor: ' . fmt($t['net_value']);
             if (!empty($d['totals_before'])) {
-                $diff = (float)$d['totals_before']['net_value'] - (float)$d['totals']['net_value'];
+                $diff = (float)$d['totals_before']['net_value'] - (float)$t['net_value'];
                 if (abs($diff) >= 0.005) {
                     $out[] = '  ' . ($diff > 0 ? 'Recebido a mais, a devolver ao cliente: ' : 'Recebido a menos, o cliente ainda paga: ') . fmt(abs($diff));
                 }
             }
+            $lst('Devolvido ao fornecedor:', $g('devolvido'));
+            $lst('Reposição:', $g('reposto'));
+            $lst('Stock que permanece em consignação:', $g('stock'));
+        } elseif ($m['type'] === 'ajuste') {
+            $lst('Preços novos:', $g('depois'));
+            $lst('Stock em consignação:', $g('stock'));
+        } else {
+            $lst('Produtos entregues:', $g('entregue'));
         }
     }
     return implode("\n", $out);

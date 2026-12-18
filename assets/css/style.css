@@ -327,3 +327,5 @@ a.pchip:active{background:var(--accent-soft);color:var(--accent)}
 .er-line.er-changed{border-color:var(--accent);background:var(--accent-soft)}
 .er-note{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .er-note textarea,.er-reason{width:100%;min-height:56px;font-family:var(--font);font-size:14px;border:1.5px solid var(--border);border-radius:12px;padding:10px;background:var(--surface);color:var(--text);resize:vertical}
+.via .via-errata-title{margin:16px 0 0;padding:6px 8px;background:#fff6e5;border-radius:6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.via .via-errata-diff{margin-top:14px;border-top:2px solid #c47a00}
