@@ -14,7 +14,7 @@ $m      = $data['m'];
 $errata = $data['errata'];
 $eff    = errata_effective($data, $errata);
 $kinds  = errata_kinds($m['type']);
-$rate   = (float)$m['comm_rate'];
+$rate   = errata_rate($m, $errata);   // % em vigor (pode já ter sido corrigida)
 $c      = get_client((int)$m['c_id'], (int)$u['id']);
 $products = get_client_products((int)$c['id']);
 $catalog  = get_catalog((int)$u['id']);
@@ -29,6 +29,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $lines  = json_decode($_POST['lines'] ?? '[]', true) ?: [];
     $added  = json_decode($_POST['added'] ?? '[]', true) ?: [];
     $notesRaw = json_decode($_POST['notes'] ?? '[]', true) ?: [];
+
+    /* % de comissão certa (campo em %, ex.: 20 ou 12,5) */
+    $newRate = $rate;
+    $commP = str_replace(',', '.', trim((string)($_POST['comm'] ?? '')));
+    $rateInvalid = $commP !== '' && (!is_numeric($commP) || $commP < 0 || $commP > 100);
+    if ($commP !== '' && !$rateInvalid) $newRate = round((float)$commP / 100, 4);
+    $rateChanged = abs($newRate - $rate) >= 0.00005;
 
     /* 1) correções às linhas existentes */
     $changes = [];
@@ -82,8 +89,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $totalsChanged = false;
     if ($m['type'] === 'acerto') {
         $before = errata_totals($eff, $rate);
-        $totals = errata_totals($new, $rate);
-        $totalsChanged = abs($before['total_sold'] - $totals['total_sold']) >= 0.005;
+        $totals = errata_totals($new, $newRate);
+        $totalsChanged = abs($before['total_sold'] - $totals['total_sold']) >= 0.005
+            || abs($before['net_value'] - $totals['net_value']) >= 0.005;
     }
 
     $applyStock = $hasEffect && !empty($_POST['apply_stock']);
@@ -92,8 +100,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($reason === '') {
         $error = 'Indique o motivo da errata.';
-    } elseif (!$changes && !$notes) {
-        $error = 'Não há nada a corrigir: altere pelo menos uma linha ou escreva uma correção em texto.';
+    } elseif ($rateInvalid) {
+        $error = 'A comissão tem de ser uma percentagem entre 0 e 100.';
+    } elseif (!$changes && !$notes && !$rateChanged) {
+        $error = 'Não há nada a corrigir: altere pelo menos uma linha, a comissão ou escreva uma correção em texto.';
     } elseif ($sig !== '' && !valid_signature($sig)) {
         $error = 'Assinatura inválida. Tente de novo.';
     } elseif ($stale) {
@@ -101,8 +111,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $payload = [
             'changes' => $changes, 'notes' => $notes, 'items' => $new,
-            'totals' => $totals, 'totals_changed' => $totalsChanged, 'stock_changed' => $stockChanged,
+            'totals' => $totals, 'totals_before' => $before ?? null, 'totals_changed' => $totalsChanged, 'stock_changed' => $stockChanged,
         ];
+        if ($rateChanged) {
+            $payload['comm_rate'] = $newRate;
+            $payload['rate_changed'] = true;
+        }
         $pdo = db();
         $pdo->beginTransaction();
         try {
@@ -114,6 +128,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->prepare('DELETE FROM products WHERE client_id = ?')->execute([$c['id']]);
                 $stp = $pdo->prepare('INSERT INTO products (client_id, name, qty, price) VALUES (?,?,?,?)');
                 foreach ($rows as $p) $stp->execute([$c['id'], $p['name'], (int)$p['qty'], (float)$p['price']]);
+            }
+            if ($rateChanged && !empty($_POST['comm_client'])) {
+                $pdo->prepare('UPDATE clients SET commission = ? WHERE id = ? AND user_id = ?')
+                    ->execute([$newRate, $c['id'], $u['id']]);
             }
             $pdo->commit();
             redirect('recibo.php?id=' . (int)$m['id']);
@@ -196,7 +214,18 @@ O recibo original fica como foi assinado; a errata é acrescentada ao documento<
   </div>
   <?php endif; ?>
 
-  <div class="section-title">③ Outras correções (data, nome, NIF…)</div>
+  <div class="section-title">③ Comissão</div>
+  <div class="field" style="margin-bottom:8px"><label>% de comissão certa<?= $m['type'] === 'acerto' ? ' (recalcula a comissão e o valor recebido)' : '' ?></label>
+    <input type="number" name="comm" id="er-comm" min="0" max="100" step="0.5" inputmode="decimal"
+           data-old="<?= esc(rtrim(rtrim(number_format($rate * 100, 2, '.', ''), '0'), '.')) ?>"
+           value="<?= esc(rtrim(rtrim(number_format($rate * 100, 2, '.', ''), '0'), '.')) ?>">
+  </div>
+  <label class="hint" style="display:flex;gap:8px;align-items:flex-start;margin:0 0 8px">
+    <input type="checkbox" name="comm_client" value="1" style="margin-top:2px">
+    <span>Usar também esta % nas próximas visitas de <?= esc($c['name']) ?> (hoje: <?= comm_pct(comm_rate($c, $u)) ?>%).</span>
+  </label>
+
+  <div class="section-title">④ Outras correções (data, nome, NIF…)</div>
   <div id="er-notes-list"></div>
   <button type="button" class="btn btn-ghost" onclick="addNote()">＋ Outra correção em texto</button>
 
@@ -274,12 +303,18 @@ function line(l) { return l.qty > 0 ? l.qty + '× ' + escHtml(l.name) + ' a ' + 
 function prepare() {
   if (!document.getElementById('er-reason').value.trim()) { alert('Indique o motivo da errata.'); document.getElementById('er-reason').focus(); return null; }
   const ch = lines().filter(l => l.changed), ns = notes();
-  if (!ch.length && !added.length && !ns.length) { alert('Não há nada a corrigir: altere uma linha, acrescente uma ou escreva uma correção.'); return null; }
+  const ci = document.getElementById('er-comm');
+  const cNew = parseFloat(String(ci.value).replace(',', '.')), cOld = parseFloat(ci.dataset.old);
+  if (ci.value.trim() !== '' && (isNaN(cNew) || cNew < 0 || cNew > 100)) { alert('A comissão tem de ser uma percentagem entre 0 e 100.'); ci.focus(); return null; }
+  const rateChanged = ci.value.trim() !== '' && Math.abs(cNew - cOld) >= 0.005;
+  if (!ch.length && !added.length && !ns.length && !rateChanged) { alert('Não há nada a corrigir: altere uma linha, a comissão ou escreva uma correção.'); return null; }
   document.getElementById('er-lines').value = JSON.stringify(ch.map(l => ({ idx: l.idx, qty: l.qty, price: l.price })));
   document.getElementById('er-added').value = JSON.stringify(added);
   document.getElementById('er-notes').value = JSON.stringify(ns);
   const row = (a, b) => '<div class="sig-resumo-row"><span>' + a + '</span><span><strong>' + b + '</strong></span></div>';
-  return ch.map(l => row(line({ qty: l.oq, price: l.op, name: l.name }), line(l))).join('') +
+  const fmtPct = v => String(Math.round(v * 100) / 100).replace('.', ',') + '%';
+  return (rateChanged ? row('Comissão ' + fmtPct(cOld), 'Comissão ' + fmtPct(cNew)) : '') +
+         ch.map(l => row(line({ qty: l.oq, price: l.op, name: l.name }), line(l))).join('') +
          added.map(a => row('— (em falta)', line(a))).join('') +
          ns.map(n => row(escHtml(n.onde || '—'), escHtml(n.deve))).join('');
 }

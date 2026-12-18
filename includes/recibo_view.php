@@ -309,6 +309,15 @@ function errata_apply_to_rows(array $rows, array $dq, array $moves): array {
     return array_values(array_filter($rows, fn($r) => (int)$r['qty'] > 0));
 }
 
+/* % de comissão em vigor = a da última errata que a corrigiu, ou a do recibo */
+function errata_rate(array $m, array $errata): float {
+    $rate = (float)$m['comm_rate'];
+    foreach ($errata as $e) {
+        if (isset($e['data']['comm_rate'])) $rate = (float)$e['data']['comm_rate'];
+    }
+    return $rate;
+}
+
 /* Totais de um acerto a partir das linhas vendidas */
 function errata_totals(array $items, float $rate): array {
     $sold = 0;
@@ -323,12 +332,17 @@ function errata_html(array $m, array $errata): string {
     $h = '';
     foreach ($errata as $e) {
         $d = $e['data'];
+        $prevRate = $rate;
+        if (isset($d['comm_rate'])) $rate = (float)$d['comm_rate'];
         $h .= '<div class="via-errata">';
         $h .= '<div class="via-errata-head"><strong>Errata Nº ' . (int)$e['num'] . '</strong> ao recibo Nº ' . esc($m['rec_id']) .
             '<span>' . fmt_date($e['err_date']) . '</span></div>';
         $h .= '<p class="via-errata-reason"><strong>Motivo:</strong> ' . nl2br(esc($e['reason'])) . '</p>';
 
         $rows = '';
+        if (!empty($d['rate_changed'])) {
+            $rows .= '<tr><td>comissão</td><td>' . comm_pct($prevRate) . '% sobre vendas</td><td><strong>' . comm_pct($rate) . '% sobre vendas</strong></td></tr>';
+        }
         foreach ($d['changes'] ?? [] as $c) {
             $rows .= '<tr><td>' . esc(errata_kind_label($c['kind'])) . '</td>' .
                 '<td>' . esc($c['old'] ? errata_line_text($c['old']) : '— (linha em falta)') . '</td>' .
@@ -346,7 +360,18 @@ function errata_html(array $m, array $errata): string {
             $h .= '<div class="via-totals">' .
                 '<div class="via-trow"><span>Total vendido (corrigido)</span><span>' . fmt($t['total_sold']) . '</span></div>' .
                 '<div class="via-trow"><span>Comissão (' . comm_pct($rate) . '%)</span><span>− ' . fmt($t['commission_value']) . '</span></div>' .
-                '<div class="via-trow big"><span>Recebido pelo fornecedor (corrigido)</span><span>' . fmt($t['net_value']) . '</span></div></div>';
+                '<div class="via-trow big"><span>Recebido pelo fornecedor (corrigido)</span><span>' . fmt($t['net_value']) . '</span></div>';
+            if (!empty($d['totals_before'])) {
+                $diff = (float)$d['totals_before']['net_value'] - (float)$t['net_value'];
+                if (abs($diff) >= 0.005) {
+                    $h .= '<div class="via-trow"><span>Antes estava</span><span>' . fmt($d['totals_before']['net_value']) . '</span></div>' .
+                        '<div class="via-trow big"><span>' . ($diff > 0
+                            ? 'O fornecedor recebeu a mais — a devolver ao cliente'
+                            : 'O fornecedor recebeu a menos — o cliente ainda paga') .
+                        '</span><span>' . fmt(abs($diff)) . '</span></div>';
+                }
+            }
+            $h .= '</div>';
         }
         if (!empty($d['stock_changed'])) {
             $stock = array_values(array_filter($d['items'] ?? [], fn($i) => $i['kind'] === 'stock'));
@@ -382,6 +407,9 @@ function errata_text(array $m, array $errata): string {
         $out[] = '';
         $out[] = 'ERRATA Nº ' . (int)$e['num'] . ' (' . fmt_date($e['err_date']) . ')';
         $out[] = 'Motivo: ' . $e['reason'];
+        if (!empty($d['rate_changed'])) {
+            $out[] = '  Comissão corrigida para ' . comm_pct((float)$d['comm_rate']) . '%';
+        }
         foreach ($d['changes'] ?? [] as $c) {
             $out[] = '  Onde se lê: ' . ($c['old'] ? errata_line_text($c['old']) : '—') . ' (' . errata_kind_label($c['kind']) . ')';
             $out[] = '  Deve ler-se: ' . errata_line_text($c['new']);
@@ -392,6 +420,12 @@ function errata_text(array $m, array $errata): string {
         }
         if ($m['type'] === 'acerto' && !empty($d['totals_changed'])) {
             $out[] = '  Recebido (corrigido): ' . fmt($d['totals']['net_value']);
+            if (!empty($d['totals_before'])) {
+                $diff = (float)$d['totals_before']['net_value'] - (float)$d['totals']['net_value'];
+                if (abs($diff) >= 0.005) {
+                    $out[] = '  ' . ($diff > 0 ? 'Recebido a mais, a devolver ao cliente: ' : 'Recebido a menos, o cliente ainda paga: ') . fmt(abs($diff));
+                }
+            }
         }
     }
     return implode("\n", $out);
