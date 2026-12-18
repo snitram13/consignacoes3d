@@ -379,19 +379,6 @@ function errata_html(array $m, array $errata): string {
         $h .= '<div class="via-errata-title">Recibo corrigido · comissão de ' . comm_pct($rate) . '% sobre vendas</div>';
         $h .= recibo_corpo($mm, $rate, $g('vendido'), $g('devolvido'), $g('reposto'), $g('stock'), $g('entregue'), $g('antes'), $g('depois'));
 
-        if ($m['type'] === 'acerto' && !empty($d['totals_before'])) {
-            $diff = (float)$d['totals_before']['net_value'] - (float)$mm['net_value'];
-            if (abs($diff) >= 0.005) {
-                $h .= '<div class="via-totals via-errata-diff">' .
-                    '<div class="via-trow"><span>Recebido pelo fornecedor no recibo anterior</span><span>' . fmt($d['totals_before']['net_value']) . '</span></div>' .
-                    '<div class="via-trow"><span>Recebido pelo fornecedor (corrigido)</span><span>' . fmt($mm['net_value']) . '</span></div>' .
-                    '<div class="via-trow big"><span>' . ($diff > 0
-                        ? 'O fornecedor recebeu a mais — a devolver ao cliente'
-                        : 'O fornecedor recebeu a menos — o cliente ainda paga') .
-                    '</span><span>' . fmt(abs($diff)) . '</span></div></div>';
-            }
-        }
-
         if ($e['signature']) {
             $h .= '<div class="via-sig"><img src="' . esc($e['signature']) . '" alt="assinatura">' .
                 '<div class="via-sig-info">Assinatura do cliente<br>' . esc($m['c_name']) . '</div></div>' .
@@ -440,12 +427,6 @@ function errata_text(array $m, array $errata): string {
             $out[] = '  Total vendido: ' . fmt($t['total_sold']);
             $out[] = '  Comissão (' . comm_pct($r) . '%): ' . fmt($t['commission_value']);
             $out[] = '  Recebido pelo fornecedor: ' . fmt($t['net_value']);
-            if (!empty($d['totals_before'])) {
-                $diff = (float)$d['totals_before']['net_value'] - (float)$t['net_value'];
-                if (abs($diff) >= 0.005) {
-                    $out[] = '  ' . ($diff > 0 ? 'Recebido a mais, a devolver ao cliente: ' : 'Recebido a menos, o cliente ainda paga: ') . fmt(abs($diff));
-                }
-            }
             $lst('Devolvido ao fornecedor:', $g('devolvido'));
             $lst('Reposição:', $g('reposto'));
             $lst('Stock que permanece em consignação:', $g('stock'));
